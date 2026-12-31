@@ -15,9 +15,10 @@ class ColorScheme:
         self.color_scheme = color_scheme[scheme]
 
     def get_color(self, site: PeriodicSite) -> list[float]:
-        key = self._get_key(site.specie)
-        color = [c / 256 for c in self.color_scheme[key]]
-        return color
+        return self.get_species_color(site.specie)
+
+    def get_species_color(self, specie: Element | Species) -> list[float]:
+        return [c / 256 for c in self.color_scheme[self._get_key(specie)]]
 
     def get_hex_color(self, site: PeriodicSite) -> str:
         key = self._get_key(site.specie)

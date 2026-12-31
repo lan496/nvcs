@@ -39,7 +39,9 @@ def viewer(
 ) -> NGLWidget:
     """
     Args:
-        structure: pymatgen's Structure object
+        structure: pymatgen's Structure object. Disordered sites are drawn as
+            occupancy-weighted sectors. Bonds and polyhedrons use the most
+            abundant species at each site (first in case of a tie).
         show_unitcell: Iff true, show frame of unit cell
         show_bonds: Iff true, show bonds with `local_env_strategy`
         show_outside_bonds: Iff true, show bonds and polyhedrons connected to outside sites
@@ -57,13 +59,17 @@ def viewer(
     if not isinstance(structure, Structure):
         raise ValueError("Only support pymatgen.core.Structure.")
 
-    # wrap frac_coords in [0, 1)
+    sites = [site for site in structure if site.species]
+    if not sites:
+        raise ValueError("The structure has no occupied sites.")
+
+    # Wrap frac_coords in [0, 1). ASE and neighbor finding need one species per site.
     wrapped_sites = []
-    for site in structure:
+    for site in sites:
         frac_coords = np.remainder(site.frac_coords, 1)
         wrapped_sites.append(
             PeriodicSite(
-                species=site.species,
+                species=max(site.species, key=site.species.__getitem__),
                 coords=frac_coords,
                 lattice=structure.lattice,
                 properties=site.properties,
@@ -81,13 +87,12 @@ def viewer(
 
     cc = ColorScheme(scheme="jmol")
 
-    view = _add_sites(view, cc, displayed, show_magmom, magmom_scale, arrow_radius)
-
-    if local_env_strategy is None:
-        local_env_strategy = CrystalNN()
-    sg = StructureGraph.from_local_env_strategy(wrapped_structure, local_env_strategy)
+    view = _add_sites(view, cc, sites, displayed, show_magmom, magmom_scale, arrow_radius)
 
     if show_bonds or show_polyhedrons:
+        if local_env_strategy is None:
+            local_env_strategy = CrystalNN()
+        sg = StructureGraph.from_local_env_strategy(wrapped_structure, local_env_strategy)
         view = _add_connections(
             view, cc, sg, displayed, show_bonds, show_outside_bonds, show_polyhedrons
         )
@@ -142,15 +147,56 @@ def _get_displayed(structure: Structure, eps: float = 1e-8) -> list[PeriodicSite
     return displayed
 
 
+def _add_disordered_site(
+    view: NGLWidget, cc: ColorScheme, site: PeriodicSite, center: np.ndarray
+) -> None:
+    sectors = [
+        (str(sp), occupancy, cc.get_species_color(sp)) for sp, occupancy in site.species.items()
+    ]
+    vacancy = 1 - site.species.num_atoms
+    if vacancy > site.species.amount_tolerance:
+        sectors.append(("Vacancy", vacancy, [0.9, 0.9, 0.9]))
+
+    # Separate meshes keep the color boundaries sharp, even for very small occupancies.
+    start = 0.0
+    for label, occupancy, color in sectors:
+        end = start + math.tau * occupancy
+        theta, phi = np.meshgrid(
+            np.linspace(0, math.pi, 17), np.linspace(start, end, math.ceil(32 * occupancy) + 1)
+        )
+        # Put the poles along x so the initial camera can see all sectors.
+        normals = np.stack(
+            [np.cos(theta), np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi)], axis=-1
+        )
+        # Join adjacent meridians, omitting the zero-area triangles at the poles.
+        grid = np.arange(theta.size).reshape(theta.shape)
+        p, q = grid[:-1, 1:-1], grid[1:, 1:-1]
+        faces = np.stack([p, p + 1, q, q, q - 1, p], axis=-1)
+        view.shape.add_mesh(
+            (center + 0.5 * normals).ravel().tolist(),
+            color * theta.size,
+            faces.ravel().tolist(),
+            normals.ravel().tolist(),
+            f"{label}: {100 * occupancy:.8g}%",
+        )
+        start = end
+
+
 def _add_sites(
     view: NGLWidget,
     cc: ColorScheme,
+    sites: list[PeriodicSite],
     displayed: list[PeriodicSiteImage],
     show_magmom: bool,
     magmom_scale: float,
     arrow_radius: float = 0.1,
 ) -> NGLWidget:
     for i, si in enumerate(displayed):
+        site = sites[si.site_index]
+        if not site.is_ordered:
+            _add_disordered_site(view, cc, site, si.site.coords)
+            continue
+
         # ref: https://github.com/nglviewer/nglview/issues/913
         # selection=[i] is equivalent to f"@{i}" in "selection language".
         # See https://nglviewer.org/ngl/api/manual/usage/selection-language.html
