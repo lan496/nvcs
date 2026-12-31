@@ -36,3 +36,29 @@ structure = Structure.from_file('some_structure.cif')
 view = viewer(structure)
 view
 ```
+
+## Disordered structures
+
+Each species gets a sector of the sphere proportional to its occupancy.
+Light gray shows the unoccupied fraction. Fully vacant sites are skipped.
+In this example the corner sites are half Fe and half Ni. The center site
+is 25% Fe, 50% Ni and 25% vacant.
+
+```python
+from pymatgen.core import Lattice, Structure
+from nvcs import viewer
+
+structure = Structure(
+    Lattice.cubic(4),
+    [{"Fe": 0.5, "Ni": 0.5}, {"Fe": 0.25, "Ni": 0.5}],
+    [[0, 0, 0], [0.5, 0.5, 0.5]],
+)
+viewer(structure, show_bonds=False, show_polyhedrons=False)
+```
+
+<img src="examples/disordered.png" alt="Fe (orange) and Ni (green) share the corner sites. The center site also has a light gray vacancy sector." width="360">
+
+ASE and neighbor finding require one species per site. For bonds and
+coordination polyhedra, the viewer uses the species with the highest
+occupancy, choosing the first in a tie. This approximation leaves the
+input structure unchanged.
